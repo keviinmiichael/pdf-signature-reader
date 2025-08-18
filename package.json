@@ -5,8 +5,10 @@
   "main": "index.js",
   "types": "types.d.ts",
   "scripts": {
-    "test": "node test-certs.js",
-    "test:verbose": "node test-certs.js"
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:ui": "vitest --ui",
+    "test:original": "ts-node test-firma-digital.ts"
   },
   "keywords": [
     "pdf",
@@ -43,7 +45,9 @@
   },
   "devDependencies": {
     "@types/node-forge": "^1.3.13",
+    "@vitest/ui": "^3.2.4",
     "ts-node": "^10.9.2",
-    "typescript": "^5.8.3"
+    "typescript": "^5.8.3",
+    "vitest": "^3.2.4"
   }
 }

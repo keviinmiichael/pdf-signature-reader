@@ -4,9 +4,15 @@ import extractSignature from './helpers/extractSignature';
 import { getMessageFromSignature, preparePDF } from './helpers/general';
 
 interface EntityAttribute {
-    name: string;
+    name?: string;
+    type?: string;
     value: string;
 }
+
+const ORGANIZATION_IDENTIFIER_OID = '2.5.4.97';
+const CERTIFICATE_POLICIES_OID = '2.5.29.32';
+const QC_STATEMENTS_OID = '1.3.6.1.5.5.7.1.3';
+const QC_COMPLIANCE_STATEMENT_OID = '0.4.0.1862.1.1';
 
 interface CertificateValidity {
     notBefore: Date;
@@ -18,14 +24,43 @@ interface CertificateDetails {
     issuedTo: Record<string, string>;
     validityPeriod: string;
     pemCertificate: string;
+    policyOids: string[];
+    qcCompliance: boolean;
 }
 
 function mapEntityAtrributes(attrs: EntityAttribute[]): Record<string, string> {
-    return attrs.reduce((agg, { name, value }) => {
+    return attrs.reduce((agg, { name, type, value }) => {
+        if (type === ORGANIZATION_IDENTIFIER_OID) {
+            agg.organizationIdentifier = value;
+            return agg;
+        }
         if (!name) return agg;
         agg[name] = value;
         return agg;
     }, {} as Record<string, string>);
+}
+
+function getExtensionNodes(cert: any, extensionId: string): forge.asn1.Asn1[] {
+    const extension = cert.getExtension({ id: extensionId });
+    if (!extension) return [];
+    try {
+        return forge.asn1.fromDer(extension.value).value as forge.asn1.Asn1[];
+    } catch (error) {
+        return [];
+    }
+}
+
+function getPolicyOids(cert: any): string[] {
+    return getExtensionNodes(cert, CERTIFICATE_POLICIES_OID).map(policy =>
+        forge.asn1.derToOid((policy.value as forge.asn1.Asn1[])[0].value as string)
+    );
+}
+
+function hasQcCompliance(cert: any): boolean {
+    return getExtensionNodes(cert, QC_STATEMENTS_OID).some(
+        statement =>
+            forge.asn1.derToOid((statement.value as forge.asn1.Asn1[])[0].value as string) === QC_COMPLIANCE_STATEMENT_OID
+    );
 }
 
 function extractSingleCertificateDetails(cert: any): CertificateDetails {
@@ -41,6 +76,8 @@ function extractSingleCertificateDetails(cert: any): CertificateDetails {
         issuedTo: mapEntityAtrributes(subject.attributes),
         validityPeriod,
         pemCertificate: forge.pki.certificateToPem(cert),
+        policyOids: getPolicyOids(cert),
+        qcCompliance: hasQcCompliance(cert),
     };
 }
 

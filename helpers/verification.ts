@@ -1,172 +1,159 @@
-import { Buffer } from 'buffer';
-import tls from 'tls';
-import forge from 'node-forge';
 import fs from 'fs';
-import path from 'path';
+import tls from 'tls';
+import { X509Certificate } from 'crypto';
+import { REASONS, WARNINGS } from '../reasons';
 
-let customRootCertificates: string[] | null = null;
-let caValidationMode: string = 'all';
+const PEM_CERTIFICATE_REGEX = /-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g;
+const PEM_CERTIFICATE_START = '-----BEGIN CERTIFICATE-----';
+const MAX_CHAIN_LENGTH = 10;
 
-function loadCustomRootCertificates(caPath: string): string[] {
-    try {
-        if (!caPath || !fs.existsSync(caPath)) {
-            throw new Error(`Custom root CA file not found: ${caPath}`);
-        }
-        const customCerts = fs.readFileSync(caPath, 'utf8');
-        const certRegex = /-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g;
-        const matches = customCerts.match(certRegex);
-        if (!matches || matches.length === 0) {
-            throw new Error(`No valid certificates found in: ${caPath}`);
-        }
-        return matches;
-    } catch (error: any) {
-        console.warn('Warning: Could not load custom root certificates:', error.message);
-        return [];
-    }
+export interface TrustStoreOptions {
+    caPath?: string;
+    caValidation?: string;
 }
 
-export function setCertificateOptions(options: { caPath?: string; caValidation?: string } = {}): void {
-    const { caPath, caValidation = 'all' } = options;
-    caValidationMode = caValidation;
-    if (caPath) {
-        customRootCertificates = loadCustomRootCertificates(caPath);
-    } else {
-        customRootCertificates = null;
-    }
+export interface TrustStore {
+    anchors: X509Certificate[];
+    warnings: string[];
+    skippedCertificates: number;
 }
 
-export function clearCustomRootCertificates(): void {
-    customRootCertificates = null;
-    caValidationMode = 'all';
+export interface ChainValidation {
+    authenticated: boolean;
+    path: X509Certificate[];
+    reason?: string;
 }
 
-export function getRootCAs(): string[] {
-    if (caValidationMode === 'custom') {
-        return customRootCertificates || [];
-    }
-    const systemCerts = tls.rootCertificates;
-    if (customRootCertificates && customRootCertificates.length > 0) {
-        return [...Array.from(systemCerts), ...customRootCertificates];
-    }
-    return Array.from(systemCerts);
+interface SearchOutcome {
+    signatureRejected: boolean;
+    algorithmUnsupported: boolean;
 }
 
-export function verifyRootCert(chainRootInForgeFormat: forge.pki.Certificate): boolean {
-    return !!getRootCAs().find((rootCAInPem) => {
+function parseCertificates(pems: string[]): { certificates: X509Certificate[]; skipped: number } {
+    const certificates: X509Certificate[] = [];
+    let skipped = 0;
+    for (const pem of pems) {
         try {
-            const rootCAInForgeCert = forge.pki.certificateFromPem(rootCAInPem);
-            return forge.pki.certificateToPem(chainRootInForgeFormat) === rootCAInPem
-                || rootCAInForgeCert.issued(chainRootInForgeFormat);
-        } catch (e) {
-            return false;
+            certificates.push(new X509Certificate(pem));
+        } catch (error) {
+            skipped++;
         }
-    });
-}
-
-export function verifyCaBundle(certs: forge.pki.Certificate[]): boolean {
-    return !!certs.find((cert, i) => certs[i + 1] && certs[i + 1].issued(cert));
-}
-
-export function isCertsExpired(certs: forge.pki.Certificate[]): boolean {
-    return !!certs.find(({ validity: { notAfter, notBefore } }) =>
-        notAfter.getTime() < Date.now() || notBefore.getTime() > Date.now()
-    );
-}
-
-export function authenticateSignature(certs: forge.pki.Certificate[]): boolean {
-    // Intentar validación tradicional primero
-    const traditionalResult = verifyCaBundle(certs) && verifyRootCert(certs[certs.length - 1]);
-
-    if (traditionalResult) {
-        return true;
     }
+    return { certificates, skipped };
+}
 
-    // Usar validación mejorada como fallback
+function loadCustomAnchors(caPath: string): { anchors: X509Certificate[]; warnings: string[]; skipped: number } {
+    let pemText: string;
     try {
-        // Validación manual de la cadena de certificados
-        return validateCertificateChain(certs);
+        pemText = fs.readFileSync(caPath, 'utf8');
     } catch (error) {
-        return false;
+        return { anchors: [], warnings: [WARNINGS.TRUST_STORE_UNREADABLE], skipped: 0 };
     }
+    const blocks = pemText.match(PEM_CERTIFICATE_REGEX) ?? [];
+    const startMarkers = pemText.split(PEM_CERTIFICATE_START).length - 1;
+    const { certificates, skipped } = parseCertificates(blocks);
+    const totalSkipped = skipped + Math.max(0, startMarkers - blocks.length);
+    const warnings: string[] = [];
+    if (certificates.length === 0) {
+        warnings.push(WARNINGS.TRUST_STORE_EMPTY);
+    }
+    if (totalSkipped > 0) {
+        warnings.push(WARNINGS.TRUST_STORE_CERTIFICATE_UNPARSEABLE);
+    }
+    return { anchors: certificates, warnings, skipped: totalSkipped };
 }
 
-/**
- * Validación manual de la cadena de certificados
- * Verifica que cada eslabón de la cadena sea válido
- */
-function validateCertificateChain(certs: forge.pki.Certificate[]): boolean {
-    if (!certs || certs.length < 2) {
-        return false;
+export function loadTrustStore(options: TrustStoreOptions = {}): TrustStore {
+    const { caPath, caValidation = 'all' } = options;
+    const custom = caPath
+        ? loadCustomAnchors(caPath)
+        : { anchors: [] as X509Certificate[], warnings: [] as string[], skipped: 0 };
+    const systemAnchors =
+        caValidation === 'custom' ? [] : parseCertificates(Array.from(tls.rootCertificates)).certificates;
+    return {
+        anchors: [...systemAnchors, ...custom.anchors],
+        warnings: custom.warnings,
+        skippedCertificates: custom.skipped,
+    };
+}
+
+function isSameCertificate(left: X509Certificate, right: X509Certificate): boolean {
+    return left.fingerprint256 === right.fingerprint256;
+}
+
+function searchTrustedPath(
+    path: X509Certificate[],
+    pool: X509Certificate[],
+    anchors: X509Certificate[],
+    outcome: SearchOutcome
+): X509Certificate[] | null {
+    const current = path[path.length - 1];
+    if (anchors.some(anchor => isSameCertificate(anchor, current))) {
+        return path;
+    }
+    if (path.length >= MAX_CHAIN_LENGTH) {
+        return null;
     }
 
-    // Verificar que cada certificado hijo esté firmado por su padre
-    for (let i = 0; i < certs.length - 1; i++) {
-        const childCert = certs[i];
-        const parentCert = certs[i + 1];
+    const candidates = [
+        ...anchors.map(certificate => ({ certificate, isAnchor: true })),
+        ...pool.map(certificate => ({ certificate, isAnchor: false })),
+    ].filter(
+        ({ certificate }) =>
+            certificate.subject === current.issuer &&
+            !path.some(visited => isSameCertificate(visited, certificate))
+    );
 
+    for (const { certificate, isAnchor } of candidates) {
+        if (!isAnchor && !certificate.ca) {
+            continue;
+        }
+        let linkVerified: boolean;
         try {
-            // Verificar que el padre emitió al hijo
-            if (!parentCert.issued || !parentCert.issued(childCert)) {
-                return false;
-            }
-        } catch (e) {
-            return false;
+            linkVerified = current.verify(certificate.publicKey);
+        } catch (error) {
+            outcome.algorithmUnsupported = true;
+            continue;
+        }
+        if (!linkVerified) {
+            outcome.signatureRejected = true;
+            continue;
+        }
+        if (isAnchor) {
+            return [...path, certificate];
+        }
+        const trustedPath = searchTrustedPath([...path, certificate], pool, anchors, outcome);
+        if (trustedPath) {
+            return trustedPath;
         }
     }
-
-    // Verificar que no hay certificados expirados
-    const now = Date.now();
-    for (const cert of certs) {
-        if (cert.validity.notAfter.getTime() < now || cert.validity.notBefore.getTime() > now) {
-            return false; // Certificado expirado
-        }
-    }
-
-    return true;
+    return null;
 }
 
-function validateWithIntermediateCerts(certs: forge.pki.Certificate[]): boolean {
-    if (!certs || certs.length < 2) {
-        return false;
+export function validateChain(
+    leaf: X509Certificate,
+    pool: X509Certificate[],
+    trustStore: TrustStore
+): ChainValidation {
+    const outcome: SearchOutcome = { signatureRejected: false, algorithmUnsupported: false };
+    const trustedPath = searchTrustedPath([leaf], pool, trustStore.anchors, outcome);
+    if (trustedPath) {
+        return { authenticated: true, path: trustedPath };
     }
-
-    // Verificar que la cadena de certificados es internamente válida
-    if (!verifyCaBundle(certs)) {
-        return false;
+    let reason: string = REASONS.CHAIN_UNTRUSTED;
+    if (outcome.signatureRejected) {
+        reason = REASONS.CHAIN_SIGNATURE_INVALID;
+    } else if (outcome.algorithmUnsupported) {
+        reason = REASONS.UNSUPPORTED_ALGORITHM;
     }
+    return { authenticated: false, path: [leaf], reason };
+}
 
-    const rootCAs = getRootCAs();
-
-    // Intentar validar cualquier certificado intermedio contra root CAs conocidos
-    for (let i = 1; i < certs.length; i++) {
-        const intermediateCert = certs[i];
-
-        for (const rootCA of rootCAs) {
-            try {
-                const caCert = forge.pki.certificateFromPem(rootCA);
-
-                // Verificar si el root CA puede validar este intermedio
-                if (caCert.issued && caCert.issued(intermediateCert)) {
-                    // Verificar que toda la cadena hasta este punto es válida
-                    let chainValid = true;
-                    for (let j = 0; j < i; j++) {
-                        const childCert = certs[j];
-                        const parentCert = certs[j + 1];
-                        if (!parentCert.issued || !parentCert.issued(childCert)) {
-                            chainValid = false;
-                            break;
-                        }
-                    }
-
-                    if (chainValid) {
-                        return true;
-                    }
-                }
-            } catch (e) {
-                continue;
-            }
-        }
-    }
-
-    return false;
+export function isCertsExpired(certs: X509Certificate[], validationTime: Date): boolean {
+    const timestamp = validationTime.getTime();
+    return certs.some(
+        certificate =>
+            new Date(certificate.validTo).getTime() < timestamp ||
+            new Date(certificate.validFrom).getTime() > timestamp
+    );
 }

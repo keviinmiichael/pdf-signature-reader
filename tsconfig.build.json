@@ -1,0 +1,19 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "outDir": "dist",
+    "rootDir": ".",
+    "declaration": false
+  },
+  "include": [
+    "index.ts",
+    "verifyPDF.ts",
+    "certificateDetails.ts",
+    "VerifyPDFError.ts",
+    "reasons.ts",
+    "types.ts",
+    "helpers/*.ts",
+    "packages/**/*.ts"
+  ],
+  "exclude": ["node_modules", "dist", "**/*.d.ts"]
+}

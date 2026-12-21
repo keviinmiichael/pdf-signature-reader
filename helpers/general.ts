@@ -1,6 +1,7 @@
 import forge from 'node-forge';
 import { Buffer } from 'buffer';
 import { VerifyPDFError, TYPE_INPUT, TYPE_PARSE, UNSUPPORTED_SUBFILTER } from '../VerifyPDFError';
+import { REASONS } from '../reasons';
 
 export function preparePDF(pdf: Buffer | string): Buffer {
     try {
@@ -21,11 +22,12 @@ export function checkForSubFilter(pdfBuffer: Buffer): string {
         throw new VerifyPDFError(
             'cannot find subfilter',
             TYPE_PARSE,
+            REASONS.NO_SIGNATURE,
         );
     }
     const supportedTypes = ['adbe.pkcs7.detached', 'etsi.cades.detached'];
     if (!supportedTypes.includes(subFilter.trim().toLowerCase())) {
-        throw new VerifyPDFError(`subFilter ${subFilter} not supported`, UNSUPPORTED_SUBFILTER);
+        throw new VerifyPDFError(`subFilter ${subFilter} not supported`, UNSUPPORTED_SUBFILTER, REASONS.UNSUPPORTED_SUBFILTER);
     }
     return subFilter;
 }

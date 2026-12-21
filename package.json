@@ -1,6 +1,6 @@
 {
   "name": "pdf-signature-reader-sl",
-  "version": "1.7.0",
+  "version": "1.7.1",
   "description": "Verify digital signatures in PDF documents with content validation and enhanced support for Spanish certificates (FNMT, DNIe, corporate)",
   "main": "dist/index.js",
   "types": "types.d.ts",

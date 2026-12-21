@@ -12,6 +12,14 @@ const QUALIFIED_CA_SERVICE_TYPE = 'http://uri.etsi.org/TrstSvc/Svctype/CA/QC';
 const GRANTED_STATUS = 'http://uri.etsi.org/TrstSvc/TrustedList/Svcstatus/granted';
 const SPAIN_TERRITORY = 'ES';
 
+// Services identified by their root CA cover every subordinate CA under it, but the list only carries the root.
+// Signatures that embed only the signer certificate need the subordinate in the store to build a path.
+const SUBORDINATE_CA_URLS = [
+    'http://pki.policia.es/dnie/certs/AC004.crt',
+    'http://pki.policia.es/dnie/certs/AC005.crt',
+    'http://pki.policia.es/dnie/certs/AC006.crt',
+];
+
 interface ServiceCertificate {
     serviceName: string;
     certificate: X509Certificate;
@@ -104,6 +112,35 @@ async function download(url: string): Promise<string> {
     return response.text();
 }
 
+async function downloadCertificate(url: string): Promise<X509Certificate> {
+    const response = await fetch(url);
+    if (!response.ok) {
+        throw new Error(`Download of ${url} failed with status ${response.status}`);
+    }
+    return new X509Certificate(Buffer.from(await response.arrayBuffer()));
+}
+
+async function subordinateCaCertificates(listed: ServiceCertificate[]): Promise<ServiceCertificate[]> {
+    const subordinates: ServiceCertificate[] = [];
+    for (const url of SUBORDINATE_CA_URLS) {
+        const certificate = await downloadCertificate(url);
+        if (!certificate.ca) {
+            throw new Error(`${url} is not a CA certificate`);
+        }
+        if (new Date(certificate.validTo) <= new Date()) {
+            throw new Error(`${url} has expired`);
+        }
+        const issuer = listed.find(
+            entry => entry.certificate.subject === certificate.issuer && certificate.verify(entry.certificate.publicKey)
+        );
+        if (!issuer) {
+            throw new Error(`${url} is not signed by a certificate of the trusted list`);
+        }
+        subordinates.push({ serviceName: `${issuer.serviceName} (subordinate CA from ${url})`, certificate });
+    }
+    return subordinates;
+}
+
 async function main(): Promise<void> {
     const outputPath = process.argv[2] ?? path.join(__dirname, '..', 'trust', 'es-tsl-qc.pem');
 
@@ -123,8 +160,11 @@ async function main(): Promise<void> {
     const issueDate = textOf(root, 'ListIssueDateTime');
     const nextUpdate = textOf(root, 'NextUpdate');
 
+    const listed = extractQualifiedCaCertificates(tsl);
+    const subordinates = await subordinateCaCertificates(listed);
+
     const byFingerprint = new Map<string, ServiceCertificate>();
-    for (const entry of extractQualifiedCaCertificates(tsl)) {
+    for (const entry of [...listed, ...subordinates]) {
         byFingerprint.set(entry.certificate.fingerprint256, entry);
     }
     const entries = [...byFingerprint.entries()].sort(([left], [right]) => left.localeCompare(right));
@@ -133,6 +173,7 @@ async function main(): Promise<void> {
         `# Spanish trusted list (${SPAIN_TSL_URL})`,
         `# Service type: ${QUALIFIED_CA_SERVICE_TYPE}, current status: granted`,
         `# TSL sequence number: ${sequenceNumber}, issued: ${issueDate}, next update: ${nextUpdate}`,
+        `# Subordinate CAs of listed root CAs, verified against them: ${subordinates.length}`,
         `# Certificates: ${entries.length}`,
         '',
     ];

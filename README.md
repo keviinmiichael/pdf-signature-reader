@@ -274,6 +274,8 @@ Each entry of `signatures[].meta.certs` also has:
 
 `trust/es-tsl-qc.pem` is published with the package. It contains the service certificates of type `http://uri.etsi.org/TrstSvc/Svctype/CA/QC` whose current status is `granted` in the Spanish trusted list (https://tsl.digital.gob.es/TSL.xml). Most of them are intermediate CAs (for example `UANATACA CA1 2021`), which are valid trust anchors; the root CAs above them are in general not listed and therefore not included. The header of the file has the sequence number and the dates of the list it was built from.
 
+Some services are listed by their root CA and cover every subordinate CA under it, so the list does not carry those subordinates. A signature that embeds only the signer certificate cannot reach the root without them. The bundle therefore also includes the DNIe subordinate CAs `AC DNIE 004`, `AC DNIE 005` and `AC DNIE 006`, downloaded from `pki.policia.es`. The script only adds a subordinate CA when it is a CA certificate, has not expired and is signed by a certificate of the list (here `AC RAIZ DNIE 2`).
+
 ```javascript
 const path = require("path");
 

@@ -1,88 +1,31 @@
-# Testing PDF Digital Signatures with Vitest
+# Testing
 
-This project now includes a comprehensive test suite using Vitest to validate PDF digital signatures.
+The test suite is hermetic: it does not need any certificate or PDF outside the repository.
 
-## Test Structure
+## Commands
 
-The main test file is `pdf-signature.test.ts` which validates all PDF files in the `CERTIFICADOS_TEST` directory using the certificates from `certs_backup/fnmt.pem`.
+- `npm test`: run all tests once
+- `npm run test:watch`: watch mode
+- `npm run test:ui`: Vitest UI
+- `npm run generate:unsupported-fixtures`: regenerate `test/fixtures/pdfs/*.pdf` (needs OpenSSL, not needed to run the tests)
 
-## Available Test Commands
+## How the fixtures work
 
-- `npm test` - Run all tests once
-- `npm run test:watch` - Run tests in watch mode (re-runs on file changes)
-- `npm run test:ui` - Run tests with Vitest's UI interface
-- `npm run test:original` - Run the original test script (`test-firma-digital.ts`)
+`test/verifyPDF.test.ts` builds everything in memory on every run:
 
-## Test Features
+- `test/fixtures/pki.ts` creates a root, an intermediate and a signer certificate (RSA 2048) with chosen names, validity periods, `organizationIdentifier`, policies and QcCompliance.
+- `test/fixtures/signedPdf.ts` builds a small PDF with a text stream and embeds a detached CMS signature, with a chosen `signingTime` and chosen embedded certificates. It also has a helper to modify the signed text.
+- `test/fixtures/pdfs/ecdsa-signature.pdf` and `rsa-pss-signature.pdf` are committed because forge cannot create those signatures.
 
-### 1. Certificate Loading Validation
-- Verifies that trusted certificates are properly loaded from `fnmt.pem`
-- Reports the number of valid certificates found
+## Covered cases
 
-### 2. PDF File Discovery
-- Automatically discovers all PDF files in the test directory
-- Validates that test files are available
-
-### 3. Individual PDF Verification
-- Tests each PDF file individually for digital signature validation
-- Checks both signature verification and certificate chain authenticity
-- Reports detailed results for each signature found
-
-### 4. Summary Statistics
-- Provides comprehensive statistics about the test run
-- Shows total files tested, successful verifications, authentic signatures
-- Lists detailed results for each PDF file
-
-## Test Output
-
-The tests provide detailed console output showing:
-- ✅ Valid signatures with authentic certificate chains
-- ❌ Invalid signatures
-- 🔒 Authentic certificate chains
-- ⚠️ Issues or warnings
-- 📊 Summary statistics
-
-## Example Output
-
-```
-✅ Loaded 21 trusted certificates from ./certs_backup/fnmt.pem
-✅ Found 15 PDF files in ./CERTIFICADOS_TEST
-
-📄 Testing Verifactu_Otorgamiento_Autonomo_FirmaDNIe_acrobat_signed.pdf
-   Signature #1: ✅ VALID | Chain: 🔒 AUTHENTIC
-
-📊 VERIFICATION SUMMARY:
-   📄 Total PDFs tested: 15
-   ✅ Successfully verified: 15
-   🔒 Authentic signatures: 15
-   📝 PDFs with signatures: 15
-```
-
-## Configuration
-
-The test configuration is in `vitest.config.ts`:
-- 30-second timeout for PDF verification operations
-- Node.js environment
-- Global test functions available
-
-## Dependencies
-
-The test suite uses:
-- **Vitest** - Modern testing framework
-- **@vitest/ui** - Optional UI interface for tests
-- **TypeScript** - Type safety
-- **node-forge** - Certificate processing
-- **fs/path** - File system operations
-
-## Integration with CI/CD
-
-The tests can be easily integrated into CI/CD pipelines:
-```bash
-npm install
-npm test
-```
-
-For more verbose output or debugging, use:
-```bash
-npm run test:ui
-```
+- valid chain, root embedded and in the store, store with only the intermediate, signature that embeds only the signer certificate
+- missing root (`CHAIN_UNTRUSTED`), missing intermediate, issuer that is not a CA
+- forged chain with the same names as the trusted one (`CHAIN_SIGNATURE_INVALID`)
+- modified document (`INTEGRITY_FAILED`)
+- certificate expired now but valid at the signing time, expired at the signing time, no signing time attribute
+- ECDSA and RSA-PSS (`UNSUPPORTED_ALGORITHM` as an error result)
+- unparseable block in `caPath`, unreadable `caPath`
+- overlapping verifications with different `caPath`
+- content validation, unsigned PDF
+- in every case `verified` is `false` if and only if `reasons` is not empty

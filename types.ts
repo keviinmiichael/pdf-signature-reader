@@ -3,6 +3,8 @@
  * Proporciona funciones de utilidad y definiciones de tipos
  */
 
+import { REASONS, WARNINGS } from './reasons';
+
 // Tipos para la respuesta de verifyPDF
 export interface CertificateInfo {
   clientCertificate?: boolean;
@@ -18,8 +20,11 @@ export interface CertificateInfo {
     serialNumber?: string;
     givenName?: string;
     surname?: string;
+    organizationIdentifier?: string;
   };
   validityPeriod?: string;
+  policyOids?: string[];
+  qcCompliance?: boolean;
 }
 
 export interface SignatureMeta {
@@ -34,6 +39,7 @@ export interface Signature {
   authenticity: boolean;
   integrity: boolean;
   expired: boolean;
+  reasons: string[];
   meta?: SignatureMeta;
 }
 
@@ -42,6 +48,9 @@ export interface VerifyPDFResponse {
   authenticity: boolean;
   integrity: boolean;
   expired: boolean;
+  reasons?: string[];
+  warnings?: string[];
+  trustStoreSkippedCertificates?: number;
   signatures?: Signature[];
   error?: Error;
   message?: string;
@@ -184,6 +193,8 @@ export function isValidVerifyPDFResponse(obj: any): boolean {
 }
 
 export const Constants = {
+  REASONS,
+  WARNINGS,
   VERIFICATION_STATUS: {
     SUCCESS: 'success',
     ERROR: 'error',

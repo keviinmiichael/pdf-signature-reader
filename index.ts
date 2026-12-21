@@ -3,7 +3,7 @@ import { getCertificatesInfoFromPDF } from './certificateDetails';
 import * as types from './types';
 
 // Extender la función verifyPDF con funcionalidades adicionales
-Object.assign(verifyPDF, {
+const verifyPDFWithUtilities = Object.assign(verifyPDF, {
     getCertificatesInfoFromPDF,
 
     // Utilidades de tipos
@@ -19,4 +19,4 @@ Object.assign(verifyPDF, {
     isValidVerifyPDFResponse: types.isValidVerifyPDFResponse,
 });
 
-export default verifyPDF;
+export = verifyPDFWithUtilities;

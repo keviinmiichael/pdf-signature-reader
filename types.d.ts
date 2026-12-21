@@ -15,6 +15,8 @@ export interface CertificateEntity {
   givenName?: string;
   surname?: string;
   description?: string;
+  /** Organization identifier (OID 2.5.4.97), for example VATES-A12345678 */
+  organizationIdentifier?: string;
 }
 
 /**
@@ -34,6 +36,10 @@ export interface CertificateDetails {
   issuedTo: CertificateEntity;
   validityPeriod: ValidityPeriod;
   pemCertificate: string;
+  /** OIDs of the certificate policies */
+  policyOids: string[];
+  /** true when the QCStatements extension contains QcCompliance */
+  qcCompliance: boolean;
 }
 
 /**
@@ -62,6 +68,8 @@ export interface SignatureInfo {
   authenticity: boolean;
   integrity: boolean;
   expired: boolean;
+  /** Codes explaining why verified is false; empty when verified is true */
+  reasons: VerifyPDFReason[];
   meta: SignatureMetadata;
 }
 
@@ -73,6 +81,12 @@ export interface VerifyPDFResponse {
   authenticity: boolean;
   integrity: boolean;
   expired: boolean;
+  /** Codes explaining why verified is false; empty when verified is true */
+  reasons: VerifyPDFReason[];
+  /** Non-fatal problems with the trust store given in caPath */
+  warnings: VerifyPDFWarning[];
+  /** Number of certificates of caPath that could not be parsed and were skipped */
+  trustStoreSkippedCertificates: number;
   signatures: SignatureInfo[];
   /** Resultado de validación de contenido (opcional) */
   contentValidation?: ContentValidationResult;
@@ -85,7 +99,34 @@ export interface VerifyPDFError {
   verified: false;
   message: string;
   error: Error;
+  reasons: VerifyPDFReason[];
+  warnings: VerifyPDFWarning[];
+  trustStoreSkippedCertificates: number;
 }
+
+/**
+ * Stable codes that explain why a verification is not successful
+ */
+export type VerifyPDFReason =
+  | 'NO_SIGNATURE'
+  | 'UNSUPPORTED_SUBFILTER'
+  | 'UNSUPPORTED_ALGORITHM'
+  | 'SIGNATURE_UNPARSEABLE'
+  | 'SIGNER_CERTIFICATE_MISSING'
+  | 'INTEGRITY_FAILED'
+  | 'CHAIN_UNTRUSTED'
+  | 'CHAIN_SIGNATURE_INVALID'
+  | 'CERT_EXPIRED_AT_SIGNING'
+  | 'CONTENT_VALIDATION_FAILED'
+  | 'VERIFICATION_ERROR';
+
+/**
+ * Stable codes for non-fatal problems with the trust store
+ */
+export type VerifyPDFWarning =
+  | 'TRUST_STORE_UNREADABLE'
+  | 'TRUST_STORE_EMPTY'
+  | 'TRUST_STORE_CERTIFICATE_UNPARSEABLE';
 
 /**
  * Tipo unión para el resultado de verifyPDF

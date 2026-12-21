@@ -2,6 +2,7 @@
 import { Buffer } from 'buffer';
 import { VerifyPDFError } from '../VerifyPDFError';
 import { TYPE_PARSE, TYPE_BYTE_RANGE } from '../VerifyPDFError';
+import { REASONS } from '../reasons';
 import { getSignatureMeta, preparePDF, SignatureMeta } from './general';
 
 const DEFAULT_BYTE_RANGE_PLACEHOLDER = '**********';
@@ -17,6 +18,7 @@ function getByteRange(pdfBuffer: Buffer): ByteRangeResult {
         throw new VerifyPDFError(
             'Failed to locate ByteRange.',
             TYPE_PARSE,
+            REASONS.NO_SIGNATURE,
         );
     }
 
@@ -29,6 +31,19 @@ function getByteRange(pdfBuffer: Buffer): ByteRangeResult {
         byteRangePlaceholder,
         byteRanges,
     };
+}
+
+function getDerTotalLength(buffer: Buffer): number | null {
+    if (buffer.length < 2) return null;
+    const lengthByte = buffer[1];
+    if (lengthByte < 0x80) return 2 + lengthByte;
+    const lengthBytesCount = lengthByte & 0x7f;
+    if (lengthBytesCount === 0 || lengthBytesCount > 4 || buffer.length < 2 + lengthBytesCount) return null;
+    let contentLength = 0;
+    for (let index = 0; index < lengthBytesCount; index++) {
+        contentLength = contentLength * 256 + buffer[2 + index];
+    }
+    return 2 + lengthBytesCount + contentLength;
 }
 
 export interface ExtractSignatureResult {
@@ -55,9 +70,14 @@ export default function extractSignature(pdf: Buffer | string): ExtractSignature
         // Extrae el bloque DER completo de la firma PKCS#7/CMS
         const signatureHex = pdfBuffer.slice(byteRange[0] + byteRange[1] + 1, byteRange[2]).toString('latin1');
         let signatureBuffer = Buffer.from(signatureHex, 'hex');
-        // Elimina bytes de padding (0x00) al final
-        while (signatureBuffer.length > 0 && signatureBuffer[signatureBuffer.length - 1] === 0x00) {
-            signatureBuffer = signatureBuffer.slice(0, -1);
+        // Elimina el padding (0x00) al final usando la longitud del DER; el último byte de la firma puede ser 0x00
+        const derLength = getDerTotalLength(signatureBuffer);
+        if (derLength !== null && derLength <= signatureBuffer.length) {
+            signatureBuffer = signatureBuffer.slice(0, derLength);
+        } else {
+            while (signatureBuffer.length > 0 && signatureBuffer[signatureBuffer.length - 1] === 0x00) {
+                signatureBuffer = signatureBuffer.slice(0, -1);
+            }
         }
         signatureStr.push(signatureBuffer.toString('binary'));
     });
